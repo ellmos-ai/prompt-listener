@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 try:
     import tomllib
 except ModuleNotFoundError:
@@ -288,9 +290,15 @@ def test_third_party_licenses_and_security():
 
 
 def test_marketing_log_recency():
-    """Verify that repo-local MARKETING-LOG.txt is present and documents Release 1.0.3."""
+    """Verify the local-only MARKETING-LOG.txt documents Release 1.0.3 when present.
+
+    Per GITHUB-POLICY the log is untracked (see
+    test_github_policy_clean_tracking_and_no_private_logs), so a fresh clone
+    or CI checkout does not have it and the check is skipped there.
+    """
     marketing_log = ROOT / "MARKETING-LOG.txt"
-    assert marketing_log.is_file(), "MARKETING-LOG.txt must exist"
+    if not marketing_log.is_file():
+        pytest.skip("MARKETING-LOG.txt is local-only (untracked per GITHUB-POLICY)")
 
     content = marketing_log.read_text(encoding="utf-8")
     assert "Release 1.0.3" in content
@@ -322,3 +330,30 @@ def test_pep639_license_classifiers_disjointness():
     if license_str:
         license_classifiers = [c for c in classifiers if c.startswith("License ::")]
         assert not license_classifiers, f"PEP 639 violation: license string '{license_str}' coexists with {license_classifiers}"
+
+
+def test_final_gate_compliance_and_pep561():
+    """Verify PEP 561 py.typed marker and TODO.md STATUS table compliance."""
+    py_typed = ROOT / "schema" / "py.typed"
+    assert py_typed.is_file(), "schema/py.typed must exist for PEP 561 compliance"
+
+    # Pyproject classifier
+    pyproject_path = ROOT / "pyproject.toml"
+    with open(pyproject_path, "rb") as f:
+        pyproject = tomllib.load(f)
+    classifiers = pyproject["project"].get("classifiers", [])
+    assert "Typing :: Typed" in classifiers, "Typing :: Typed classifier missing in pyproject.toml"
+    package_data = pyproject.get("tool", {}).get("setuptools", {}).get("package-data", {}).get("schema", [])
+    assert "py.typed" in package_data, "py.typed missing in tool.setuptools.package-data.schema"
+
+    # TODO.md STATUS table compliance
+    todo_text = (ROOT / "TODO.md").read_text(encoding="utf-8")
+    assert "## STATUS" in todo_text, "TODO.md must have a ## STATUS section"
+    assert "| Category" in todo_text, "TODO.md must have a | Category column"
+    assert "10/10 Gates" in todo_text, "TODO.md must document 10/10 Gates pass"
+    assert "Version 1.0.3" in todo_text, "TODO.md must document Version 1.0.3"
+
+    # Verify Enum value integrity
+    from schema.agent_event_v2 import ToolCallRiskCategory
+    assert ToolCallRiskCategory.TOKEN_SECRET.value == "token_secret"
+
